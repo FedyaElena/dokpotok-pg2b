@@ -249,8 +249,12 @@
     var ro = it.confirmed ? ' readonly tabindex="-1"' : '';
     function c(col, cls) {
       var tip = '';
-      if (col === 'amount' && r.div && r.div > 1) {
-        tip = ' title="' + esc(money(r.src || r.amount)) + ' ÷ ' + r.div + ' (' + (r.base || 'распределение') + ') = ' + esc(money(r.amount)) + '"';
+      if (col === 'amount') {
+        if (r.div && r.div > 1) {
+          tip = ' title="' + esc(money(r.src || r.amount)) + ' ÷ ' + r.div + ' (' + (r.base || 'распределение') + ') = ' + esc(money(r.amount)) + '"';
+        } else if (r.src) {
+          tip = ' title="Сумма из счёта: ' + esc(money(r.src)) + '"';
+        }
       } else if (col === 'base' && r.base) {
         tip = ' title="База распределения: ' + esc(r.base) + '"';
       }
@@ -275,11 +279,21 @@
         '<button class="xlsx-chip ready" data-act="dl" data-log="Скачать разноску">' + ic('sheet', 20) + '<span><b>' + esc(xName(it)) + '</b><small>Нажмите, чтобы скачать</small></span></button>'
       : '<button class="btn" data-act="confirm" data-log="Подтвердить и создать проводки">Подтвердить и создать проводки</button>' +
         '<div class="xlsx-chip">' + ic('filetext', 18) + '<span><b>' + esc(xName(it)) + '</b><small>Формируется после подтверждения</small></span></div>';
-    return '<div class="m-body"><div class="t-head"><div class="sec-title" style="margin:0">Разноска расходов</div><span class="badge info" id="rows-badge">' + n + ' ' + plural(n, ['проводка', 'проводки', 'проводок']) + '</span></div>' +
+    var tableHtml = '<div class="t-head"><div class="sec-title" style="margin:0">Разноска расходов</div><span class="badge info" id="rows-badge">' + n + ' ' + plural(n, ['проводка', 'проводки', 'проводок']) + '</span></div>' +
       banner + '<div class="tbl-wrap"><table class="p-table">' + col + '<thead>' + head + '</thead><tbody>' + it.rows.map(function (r, i) { return pRow(it, r, i); }).join('') +
       '</tbody><tfoot><tr><td colspan="5">Итого</td><td colspan="7" id="p-total" style="padding-left:12px">' + money(sum(it.rows)) + '</td></tr></tfoot></table></div>' +
       (it.confirmed ? '' : '<button class="btn sm outline" data-act="row-add" data-log="Добавить строку" style="margin-bottom:16px">' + ic('plus', 13) + 'Добавить строку</button>') +
-      '<div class="m-actions">' + actions + '</div></div>';
+      '<div class="m-actions">' + actions + '</div>';
+    var pdfHtml = '<div class="pdf-viewer"><div class="pdf-toolbar">' +
+      '<button class="icon-btn" data-act="pdf-zoom-out" data-log="Уменьшить" title="Уменьшить">−</button>' +
+      '<span class="pdf-scale" id="pdf-scale">100%</span>' +
+      '<button class="icon-btn" data-act="pdf-zoom-in" data-log="Увеличить" title="Увеличить">+</button>' +
+      '<span class="pdf-sep"></span>' +
+      '<button class="icon-btn" data-act="pdf-page-prev" data-log="Предыдущая страница" title="Предыдущая страница">‹</button>' +
+      '<span class="pdf-page" id="pdf-page">стр. 1</span>' +
+      '<button class="icon-btn" data-act="pdf-page-next" data-log="Следующая страница" title="Следующая страница">›</button>' +
+      '</div><div class="pdf-scroll"><canvas id="pdf-canvas"></canvas><canvas id="pdf-hl"></canvas></div></div>';
+    return '<div class="m-body split"><div class="split-left">' + tableHtml + '</div><div class="split-right">' + pdfHtml + '</div></div>';
   }
   function renderModal() {
     var root = $('#modal-root'), m = state.modal;
@@ -309,6 +323,7 @@
       '<div class="m-tabs"><button class="tab' + (m.tab === 'input' || disabled ? ' active' : '') + '" data-act="mtab" data-tab="input">Ввод</button>' +
       '<button class="tab' + (m.tab === 'sheet' && !disabled ? ' active' : '') + '" data-act="mtab" data-tab="sheet"' + (disabled ? ' aria-disabled="true"' : '') + '>Разноска</button></div>' +
       (m.tab === 'sheet' && ok ? tabSheet(it) : tabInput(it)) + '</div></div>';
+    if (m.tab === 'sheet' && ok) setTimeout(function () { initPdfViewer(it); }, 0);
     if (root.firstChild) root.firstChild.scrollTop = prev;
   }
 
@@ -467,6 +482,10 @@
         Log.event('confirm', { id: it.id, doc: it.doc.key, rows: it.rows.length, total: sum(it.rows), edits: it.edits, ms_since_open: Date.now() - it.openedAt, ms_since_sheet: it.sheetOpenedAt ? (Date.now() - it.sheetOpenedAt) : null, errors_total: errs.length, errors_found: found, errors: details });
         render(); renderModal(); toast('Проводки созданы');
         break;
+      case 'pdf-zoom-in': if (pdfState.scale < 3) { pdfState.scale += 0.2; renderPdf(); } break;
+      case 'pdf-zoom-out': if (pdfState.scale > 0.4) { pdfState.scale -= 0.2; renderPdf(); } break;
+      case 'pdf-page-prev': if (pdfDoc && pdfState.page > 1) { pdfState.page--; renderPdf(); } break;
+      case 'pdf-page-next': if (pdfDoc && pdfState.page < pdfDoc.numPages) { pdfState.page++; renderPdf(); } break;
       case 'dl': it = find(m.id); if (it) downloadXlsx(it); break;
     }
   }
@@ -565,100 +584,82 @@
   goal('demo_open');
 
 
-  /* ------------------------------------------- источник значения в PDF */
-  var pdfCache = {};
-  function hidePdfHint() {
-    var el = $('#pdf-hint');
-    if (el) el.classList.remove('show');
+  /* -------------------------------------------------- PDF-просмотрщик справа */
+  var pdfDoc = null, pdfState = { page: 1, scale: 1.3, viewport: null, text: {} };
+  function clearHighlight() {
+    var hl = $('#pdf-hl');
+    if (hl) hl.getContext('2d').clearRect(0, 0, hl.width, hl.height);
   }
-  function renderPdfPage(page, matches) {
-    var canvas = $('#pdf-hint-canvas');
-    if (!canvas) return;
-    var viewport = page.getViewport({ scale: 1.5 });
-    canvas.width = viewport.width;
-    canvas.height = viewport.height;
-    var ctx = canvas.getContext('2d');
-    page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
-      matches.forEach(function (m) {
-        var t = window.pdfjsLib.Util.transform(viewport.transform, m.transform);
-        var x = t[4], y = t[5];
-        var w = (m.width || 8) * viewport.scale;
-        var h = (m.height || 12) * viewport.scale;
-        ctx.fillStyle = 'rgba(255, 77, 79, 0.22)';
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeStyle = '#ff4d4f';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x, y, w, h);
+  function initPdfViewer(it) {
+    if (!it || !it.pdfFile || !window.pdfjsLib) { pdfDoc = null; return; }
+    if (pdfDoc) { renderPdf(); return; }
+    it.pdfFile.arrayBuffer().then(function (buf) {
+      window.pdfjsLib.getDocument({ data: buf }).promise.then(function (pdf) {
+        pdfDoc = pdf; pdfState.page = 1; pdfState.text = {};
+        renderPdf();
       });
-      var panel = $('#pdf-hint');
-      if (panel) panel.classList.add('show');
     });
   }
-  function showPdfHint(it, rowIdx, col) {
+  function renderPdf() {
+    if (!pdfDoc) return;
+    pdfDoc.getPage(pdfState.page).then(function (page) {
+      var viewport = page.getViewport({ scale: pdfState.scale });
+      pdfState.viewport = viewport;
+      var canvas = $('#pdf-canvas'), hl = $('#pdf-hl');
+      if (!canvas) return;
+      canvas.width = viewport.width; canvas.height = viewport.height;
+      hl.width = viewport.width; hl.height = viewport.height;
+      page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise.then(function () {
+        var sc = $('#pdf-scale'); if (sc) sc.textContent = Math.round(pdfState.scale * 100) + '%';
+        var pg = $('#pdf-page'); if (pg) pg.textContent = 'стр. ' + pdfState.page + ' / ' + pdfDoc.numPages;
+      });
+      if (!pdfState.text[pdfState.page]) {
+        page.getTextContent().then(function (tc) { pdfState.text[pdfState.page] = tc.items; });
+      }
+      clearHighlight();
+    });
+  }
+  function highlightCurrent(col, rowIdx) {
+    var hl = $('#pdf-hl');
+    if (!hl || !pdfState.viewport) return;
+    var ctx = hl.getContext('2d');
+    ctx.clearRect(0, 0, hl.width, hl.height);
+    var it = state.modal && state.modal.id ? find(state.modal.id) : null;
+    if (!it) return;
     var row = it.rows[rowIdx];
     var qs = (row && row.find && row.find[col]) || [];
-    if (!qs.length || !it.pdfFile) { hidePdfHint(); return; }
-    var key = it.id;
-    function run(pdf) {
-      var found = false;
-      function tryPage(p) {
-        if (p > pdf.numPages) { if (!found) hidePdfHint(); return; }
-        pdf.getPage(p).then(function (page) {
-          page.getTextContent().then(function (tc) {
-            var matches = [];
-            tc.items.forEach(function (item) {
-              var t = item.str || '';
-              for (var i = 0; i < qs.length; i++) {
-                if (qs[i] && t.indexOf(qs[i]) >= 0) { matches.push(item); break; }
-              }
-            });
-            if (matches.length) { found = true; renderPdfPage(page, matches); }
-            else tryPage(p + 1);
-          });
-        });
+    if (!qs.length) return;
+    var items = pdfState.text[pdfState.page] || [];
+    var vp = pdfState.viewport;
+    items.forEach(function (item) {
+      var t = item.str || '';
+      for (var i = 0; i < qs.length; i++) {
+        if (qs[i] && t.indexOf(qs[i]) >= 0) {
+          var tr = window.pdfjsLib.Util.transform(vp.transform, item.transform);
+          var x = tr[4], y = tr[5];
+          var w = (item.width || 8) * vp.scale;
+          var h = (item.height || 12) * vp.scale;
+          ctx.fillStyle = 'rgba(255, 77, 79, 0.25)';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#ff4d4f';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
       }
-      tryPage(1);
-    }
-    if (pdfCache[key]) {
-      run(pdfCache[key]);
-    } else {
-      it.pdfFile.arrayBuffer().then(function (buf) {
-        window.pdfjsLib.getDocument({ data: buf }).promise.then(function (pdf) {
-          pdfCache[key] = pdf;
-          run(pdf);
-        });
-      });
-    }
+    });
   }
-
   document.addEventListener('mouseover', function (e) {
     var c = e.target && e.target.closest ? e.target.closest('.cell') : null;
-    if (!c || !state.modal || state.modal.tab !== 'sheet' || state.modal.confirmed) return;
+    if (!c || !state.modal || state.modal.tab !== 'sheet') return;
     var tr = c.closest('tr');
     var i = tr ? +tr.getAttribute('data-i') : -1;
-    var it = state.modal.id ? find(state.modal.id) : null;
-    if (it && i >= 0) {
-      var panel = $('#pdf-hint');
-      if (panel) {
-        var w = 360, h = 320;
-        var left = e.clientX + 18;
-        if (left + w > window.innerWidth) left = e.clientX - w - 18;
-        var top = e.clientY - 30;
-        if (top + h > window.innerHeight) top = window.innerHeight - h - 16;
-        if (top < 0) top = 0;
-        panel.style.left = left + 'px';
-        panel.style.top = top + 'px';
-      }
-      showPdfHint(it, i, c.getAttribute('data-col'));
-    }
+    if (i >= 0) highlightCurrent(c.getAttribute('data-col'), i);
   });
   document.addEventListener('mouseout', function (e) {
     var to = e.relatedTarget;
     if (to && to.closest && to.closest('.cell')) return;
-    hidePdfHint();
-  });
-  document.addEventListener('click', function (e) {
-    if (e.target && e.target.closest && e.target.closest('[data-act="pdf-hint-close"]')) hidePdfHint();
+    clearHighlight();
   });
 
   window.DP = { state: state, matchDoc: matchDoc };
