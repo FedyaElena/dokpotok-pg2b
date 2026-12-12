@@ -123,7 +123,7 @@
   }
 
   function screenIntro() {
-    return '<div class="login-wrap intro-wrap"><div class="login intro"><div class="logo"><i></i>ДокПоток</div><h1>Экспериментальный стенд ПГ2А</h1>' +
+    return '<div class="login-wrap intro-wrap"><div class="login intro"><div class="logo"><i></i>ДокПоток</div><h1>Экспериментальный стенд ПГ2Б</h1>' +
       '<p class="sub">Проверка разноски: загрузите счёт из набора и проверьте предзаполненную матрицу распределения.</p>' +
       '<ol class="steps">' +
       '<li><span class="n">1</span><div><b>Получите файлы счетов</b><p>PDF-файлы счетов вам передаст организатор эксперимента.</p></div></li>' +
