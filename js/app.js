@@ -637,7 +637,20 @@
     var tr = c.closest('tr');
     var i = tr ? +tr.getAttribute('data-i') : -1;
     var it = state.modal.id ? find(state.modal.id) : null;
-    if (it && i >= 0) showPdfHint(it, i, c.getAttribute('data-col'));
+    if (it && i >= 0) {
+      var panel = $('#pdf-hint');
+      if (panel) {
+        var w = 360, h = 320;
+        var left = e.clientX + 18;
+        if (left + w > window.innerWidth) left = e.clientX - w - 18;
+        var top = e.clientY - 30;
+        if (top + h > window.innerHeight) top = window.innerHeight - h - 16;
+        if (top < 0) top = 0;
+        panel.style.left = left + 'px';
+        panel.style.top = top + 'px';
+      }
+      showPdfHint(it, i, c.getAttribute('data-col'));
+    }
   });
   document.addEventListener('mouseout', function (e) {
     var to = e.relatedTarget;
