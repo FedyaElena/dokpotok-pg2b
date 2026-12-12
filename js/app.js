@@ -599,31 +599,36 @@
     var qs = (row && row.find && row.find[col]) || [];
     if (!qs.length || !it.pdfFile) { hidePdfHint(); return; }
     var key = it.id;
-    function run(buf) {
-      if (!window.pdfjsLib) return;
-      window.pdfjsLib.getDocument({ data: buf }).promise.then(function (pdf) {
-        var found = false;
-        function tryPage(p) {
-          if (p > pdf.numPages) { if (!found) hidePdfHint(); return; }
-          pdf.getPage(p).then(function (page) {
-            page.getTextContent().then(function (tc) {
-              var matches = [];
-              tc.items.forEach(function (item) {
-                var t = item.str || '';
-                for (var i = 0; i < qs.length; i++) {
-                  if (qs[i] && t.indexOf(qs[i]) >= 0) { matches.push(item); break; }
-                }
-              });
-              if (matches.length) { found = true; renderPdfPage(page, matches); }
-              else tryPage(p + 1);
+    function run(pdf) {
+      var found = false;
+      function tryPage(p) {
+        if (p > pdf.numPages) { if (!found) hidePdfHint(); return; }
+        pdf.getPage(p).then(function (page) {
+          page.getTextContent().then(function (tc) {
+            var matches = [];
+            tc.items.forEach(function (item) {
+              var t = item.str || '';
+              for (var i = 0; i < qs.length; i++) {
+                if (qs[i] && t.indexOf(qs[i]) >= 0) { matches.push(item); break; }
+              }
             });
+            if (matches.length) { found = true; renderPdfPage(page, matches); }
+            else tryPage(p + 1);
           });
-        }
-        tryPage(1);
+        });
+      }
+      tryPage(1);
+    }
+    if (pdfCache[key]) {
+      run(pdfCache[key]);
+    } else {
+      it.pdfFile.arrayBuffer().then(function (buf) {
+        window.pdfjsLib.getDocument({ data: buf }).promise.then(function (pdf) {
+          pdfCache[key] = pdf;
+          run(pdf);
+        });
       });
     }
-    if (pdfCache[key]) run(pdfCache[key]);
-    else it.pdfFile.arrayBuffer().then(function (buf) { pdfCache[key] = buf; run(buf); });
   }
 
   document.addEventListener('mouseover', function (e) {
